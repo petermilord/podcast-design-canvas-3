@@ -81,6 +81,32 @@
     return true;
   }
 
+  // Edit an existing moment's text and/or timing IN PLACE, keeping its id and
+  // type — so a scheduled title or callout can be reworded or retimed after it
+  // was added (the creator-facing "editable text" for timed text moments).
+  // Only the keys present in `patch` (text, start, end) are changed; the rest
+  // keep their current value. Returns the updated moment, or null when the
+  // resulting fields are invalid — in which case the moment is left UNCHANGED
+  // (use validateMoment on the same merged fields for the reason). Image
+  // moments keep their PNG (imageName) and never take text.
+  function updateMoment(episode, id, patch) {
+    const moment = ensureMoments(episode).find((m) => m.id === id);
+    if (!moment) return null;
+    const p = patch || {};
+    const fields = {
+      type: moment.type,
+      text: p.text == null ? moment.text : p.text,
+      imageName: moment.imageName,
+      start: p.start == null ? moment.start : p.start,
+      end: p.end == null ? moment.end : p.end,
+    };
+    if (validateMoment(fields)) return null;
+    if (moment.type !== "image") moment.text = String(fields.text).trim();
+    moment.start = parseTime(fields.start);
+    moment.end = parseTime(fields.end);
+    return moment;
+  }
+
   // Copy of the episode's moments, ordered by start time (stable for the UI list).
   function listMoments(episode) {
     return ensureMoments(episode).slice().sort((a, b) => a.start - b.start || a.end - b.end);
@@ -101,6 +127,7 @@
     formatTime,
     validateMoment,
     addMoment,
+    updateMoment,
     removeMoment,
     listMoments,
     activeMoments,

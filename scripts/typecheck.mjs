@@ -12,6 +12,7 @@ const PDC = loadPDC(root);
 
 const required = {
   presets: ["SPEAKER_BUCKETS", "BUCKET_LABELS", "PRESETS", "DEFAULT_PRESET_ID", "getPreset"],
+  moments: ["MOMENT_TYPES", "validateMoment", "addMoment", "updateMoment", "removeMoment", "listMoments", "activeMoments"],
   episode: [
     "createEpisode",
     "assignMedia",

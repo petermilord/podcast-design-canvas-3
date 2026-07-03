@@ -106,6 +106,25 @@
     $("moment-image").value = "";
     setMomentImageStatus("");
   }
+  // The one moment currently open for inline editing (or null). Title, callout
+  // and caption moments can be reworded and retimed after they are added; b-roll
+  // image moments can be retimed (their PNG stays fixed).
+  let editingMomentId = null;
+  function kindLabel(type) {
+    return type === "title" ? "Title" : (type === "image" ? "B-roll" : (type === "caption" ? "Caption" : "Callout"));
+  }
+  // Lossless prefill for the edit time fields: whole seconds show as M:SS,
+  // fractional seconds keep their exact value so editing never rounds them.
+  function editTimeValue(sec) {
+    return Number.isInteger(sec) ? M.formatTime(sec) : String(sec);
+  }
+  function seekToMoment(m) {
+    if (m && canCompose(episode)) {
+      preview.seekTo(Math.min(m.end - 0.05, m.start + Math.max(0.1, (m.end - m.start) / 2)));
+    } else {
+      preview.drawFrame();
+    }
+  }
   function renderMomentList() {
     const list = $("moment-list");
     list.innerHTML = "";
@@ -113,29 +132,117 @@
       const li = document.createElement("li");
       li.dataset.momentId = m.id;
       li.dataset.momentType = m.type;
-      const kind = document.createElement("span");
-      kind.className = "moment-kind " + m.type;
-      kind.textContent = m.type === "title" ? "Title" : (m.type === "image" ? "B-roll" : (m.type === "caption" ? "Caption" : "Callout"));
-      const text = document.createElement("span");
-      text.className = "moment-text";
-      text.textContent = m.type === "image" ? m.imageName : m.text;
-      const range = document.createElement("span");
-      range.className = "moment-range";
-      range.textContent = M.formatTime(m.start) + "–" + M.formatTime(m.end);
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "moment-remove";
-      remove.textContent = "Remove";
-      remove.setAttribute("aria-label", "Remove " + m.type + " moment " + (m.text || m.imageName));
-      remove.addEventListener("click", function () {
-        if (m.type === "image") PDC.momentImages.release(m.id);
-        M.removeMoment(episode, m.id);
-        renderMomentList();
-        preview.drawFrame();
-      });
-      li.append(kind, text, range, remove);
+      if (m.id === editingMomentId) renderMomentEditRow(li, m);
+      else renderMomentViewRow(li, m);
       list.appendChild(li);
     });
+  }
+  function renderMomentViewRow(li, m) {
+    const kind = document.createElement("span");
+    kind.className = "moment-kind " + m.type;
+    kind.textContent = kindLabel(m.type);
+    const text = document.createElement("span");
+    text.className = "moment-text";
+    text.textContent = m.type === "image" ? m.imageName : m.text;
+    const range = document.createElement("span");
+    range.className = "moment-range";
+    range.textContent = M.formatTime(m.start) + "–" + M.formatTime(m.end);
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "moment-edit";
+    edit.textContent = "Edit";
+    edit.setAttribute("aria-label", "Edit " + m.type + " moment " + (m.text || m.imageName));
+    edit.addEventListener("click", function () {
+      editingMomentId = m.id;
+      showMomentError("");
+      renderMomentList();
+      const row = $("moment-list").querySelector('li[data-moment-id="' + m.id + '"]');
+      const focusEl = row && (row.querySelector(".moment-edit-text") || row.querySelector(".moment-edit-start"));
+      if (focusEl) focusEl.focus();
+    });
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "moment-remove";
+    remove.textContent = "Remove";
+    remove.setAttribute("aria-label", "Remove " + m.type + " moment " + (m.text || m.imageName));
+    remove.addEventListener("click", function () {
+      if (m.type === "image") PDC.momentImages.release(m.id);
+      if (editingMomentId === m.id) editingMomentId = null;
+      M.removeMoment(episode, m.id);
+      renderMomentList();
+      preview.drawFrame();
+    });
+    li.append(kind, text, range, edit, remove);
+  }
+  function renderMomentEditRow(li, m) {
+    li.classList.add("editing");
+    const kind = document.createElement("span");
+    kind.className = "moment-kind " + m.type;
+    kind.textContent = kindLabel(m.type);
+    li.appendChild(kind);
+
+    let textInput = null;
+    if (m.type === "image") {
+      const name = document.createElement("span");
+      name.className = "moment-text";
+      name.textContent = m.imageName;
+      li.appendChild(name);
+    } else {
+      textInput = document.createElement("input");
+      textInput.type = "text";
+      textInput.className = "moment-edit-text";
+      textInput.value = m.text;
+      textInput.setAttribute("aria-label", "Edit moment text");
+      li.appendChild(textInput);
+    }
+
+    const startInput = document.createElement("input");
+    startInput.type = "text";
+    startInput.className = "moment-edit-start";
+    startInput.value = editTimeValue(m.start);
+    startInput.setAttribute("aria-label", "Edit moment start time");
+    const endInput = document.createElement("input");
+    endInput.type = "text";
+    endInput.className = "moment-edit-end";
+    endInput.value = editTimeValue(m.end);
+    endInput.setAttribute("aria-label", "Edit moment end time");
+
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "moment-save";
+    save.textContent = "Save";
+    function commit() {
+      const patch = {
+        text: textInput ? textInput.value : undefined,
+        start: startInput.value,
+        end: endInput.value,
+      };
+      const problem = M.validateMoment({
+        type: m.type,
+        text: m.type === "image" ? m.imageName : patch.text,
+        imageName: m.imageName,
+        start: patch.start,
+        end: patch.end,
+      });
+      if (problem) { showMomentError(problem); return; }
+      M.updateMoment(episode, m.id, patch);
+      editingMomentId = null;
+      showMomentError("");
+      renderMomentList();
+      seekToMoment(M.listMoments(episode).find(function (x) { return x.id === m.id; }));
+    }
+    save.addEventListener("click", commit);
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "moment-cancel";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", function () {
+      editingMomentId = null;
+      showMomentError("");
+      renderMomentList();
+    });
+
+    li.append(startInput, endInput, save, cancel);
   }
   $("moment-image").addEventListener("change", function () {
     const file = $("moment-image").files && $("moment-image").files[0];
@@ -190,6 +297,7 @@
     setMomentImageStatus("");
     $("moment-start").value = "";
     $("moment-end").value = "";
+    editingMomentId = null;
     renderMomentList();
     if (moment && moment.type === "image") {
       const t = Math.min(moment.end - 0.05, moment.start + Math.min(0.5, Math.max(0.1, (moment.end - moment.start) / 2)));
@@ -230,6 +338,7 @@
     }
     showCaptionError("");
     setCaptionStatus(result.count + " caption moment" + (result.count === 1 ? "" : "s") + " imported" + (sourceLabel ? " from " + sourceLabel : "") + " — see the list below.");
+    editingMomentId = null;
     renderMomentList();
     // Jump the timeline onto the first caption so it is immediately visible.
     const caps = C.captionMoments(episode);
@@ -450,6 +559,7 @@
     $("caption-text").value = "";
     setCaptionStatus("");
     showCaptionError("");
+    editingMomentId = null;
     renderMomentList();
 
     $("export-progress").hidden = true;

@@ -142,3 +142,51 @@ test("episodes created before the moments feature still work (lazy list)", () =>
   assert.ok(M.addMoment(ep, { type: "title", text: "x", start: 0, end: 1 }));
   assert.equal(M.listMoments(ep).length, 1);
 });
+
+test("updateMoment edits a title/callout's text and timing in place, keeping id and type", () => {
+  const ep = E.createEpisode({});
+  const title = M.addMoment(ep, { type: "title", text: "Segment one", start: 1, end: 3 });
+  const updated = M.updateMoment(ep, title.id, { text: "  Revised opener  ", start: "0:02", end: "0:05" });
+  assert.ok(updated, "a valid edit returns the moment");
+  assert.equal(updated.id, title.id, "id is preserved");
+  assert.equal(updated.type, "title", "type is preserved");
+  assert.equal(updated.text, "Revised opener", "text is updated and trimmed");
+  assert.equal(updated.start, 2);
+  assert.equal(updated.end, 5);
+  assert.equal(M.listMoments(ep).length, 1, "editing does not add a new moment");
+  // Re-scheduled: active in the new window, not the old one.
+  assert.deepEqual(M.activeMoments(ep, 4).map((m) => m.text), ["Revised opener"]);
+  assert.deepEqual(M.activeMoments(ep, 1.5).map((m) => m.text), []);
+});
+
+test("updateMoment applies a partial patch and leaves omitted fields unchanged", () => {
+  const ep = E.createEpisode({});
+  const c = M.addMoment(ep, { type: "callout", text: "Guest name", start: 4, end: 6 });
+  M.updateMoment(ep, c.id, { text: "Corrected name" });
+  const after = M.listMoments(ep)[0];
+  assert.equal(after.text, "Corrected name");
+  assert.equal(after.start, 4, "start unchanged when not patched");
+  assert.equal(after.end, 6, "end unchanged when not patched");
+});
+
+test("updateMoment rejects invalid edits and leaves the moment unchanged", () => {
+  const ep = E.createEpisode({});
+  const t = M.addMoment(ep, { type: "title", text: "Keep me", start: 1, end: 3 });
+  const before = JSON.stringify(M.listMoments(ep));
+  assert.equal(M.updateMoment(ep, t.id, { text: "   " }), null, "empty text is rejected");
+  assert.equal(M.updateMoment(ep, t.id, { end: "0:01" }), null, "end <= start is rejected");
+  assert.equal(M.updateMoment(ep, t.id, { start: "nope" }), null, "non-time start is rejected");
+  assert.equal(JSON.stringify(M.listMoments(ep)), before, "a rejected edit changes nothing");
+});
+
+test("updateMoment retimes an image moment without touching its PNG, and returns null for unknown ids", () => {
+  const ep = E.createEpisode({});
+  const img = M.addMoment(ep, { type: "image", imageName: "overlay.png", start: 2, end: 5 });
+  const updated = M.updateMoment(ep, img.id, { start: 3, end: 7, text: "ignored for images" });
+  assert.ok(updated);
+  assert.equal(updated.imageName, "overlay.png", "PNG metadata is preserved");
+  assert.equal(updated.text, "", "image moments never take text");
+  assert.equal(updated.start, 3);
+  assert.equal(updated.end, 7);
+  assert.equal(M.updateMoment(ep, "no-such-id", { text: "x" }), null, "unknown id returns null");
+});
